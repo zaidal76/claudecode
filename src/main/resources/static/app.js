@@ -13,6 +13,7 @@
   var DEFAULT_PRESET_DAYS = 30;
   var LATE_LIMIT = 20;
   var SVG_NS = 'http://www.w3.org/2000/svg';
+  var THEME_KEY = 'ops-dashboard-theme';
 
   // ---------- API client ----------
 
@@ -102,12 +103,44 @@
     return Math.round((parseIso(iso) - parseIso(today)) / 86400000);
   }
 
+  /**
+   * The theme to start with, from what localStorage holds. Dark unless "light" was
+   * stored; the OS setting is deliberately ignored (TODO-231, AC-4).
+   */
+  function resolveTheme(stored) {
+    return stored === 'light' ? 'light' : 'dark';
+  }
+
+  function nextTheme(theme) {
+    return theme === 'light' ? 'dark' : 'light';
+  }
+
+  /** localStorage can be missing or throw (private mode, blocked storage): never fatal. */
+  function readStoredTheme(storage) {
+    try {
+      return storage ? storage.getItem(THEME_KEY) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function storeTheme(storage, theme) {
+    try {
+      if (storage) {
+        storage.setItem(THEME_KEY, theme);
+      }
+    } catch (e) {
+      // The toggle still works for this page; the choice is just not remembered.
+    }
+  }
+
   // ---------- App ----------
 
   function initApp(document, fetchImpl) {
     var api = createApi(fetchImpl);
 
     var els = {
+      themeToggle: document.getElementById('theme-toggle'),
       status: document.getElementById('status-line'),
       form: document.getElementById('range-form'),
       from: document.getElementById('range-from'),
@@ -125,7 +158,16 @@
       vendors: document.getElementById('vendors-list')
     };
 
+    var view = document.defaultView;
+    var storage = null;
+    try {
+      storage = view ? view.localStorage : null;
+    } catch (e) {
+      storage = null;
+    }
+
     var state = {
+      theme: resolveTheme(readStoredTheme(storage)),
       today: null,
       from: null,
       to: null,
@@ -172,6 +214,20 @@
     }
 
     // ---------- Rendering ----------
+
+    /** Colours come from CSS variables keyed on <html data-theme>; none live here. */
+    function renderTheme() {
+      document.documentElement.setAttribute('data-theme', state.theme);
+      var target = nextTheme(state.theme);
+      els.themeToggle.textContent = target === 'light' ? 'Light theme' : 'Dark theme';
+      els.themeToggle.setAttribute('aria-label', 'Switch to ' + target + ' theme');
+    }
+
+    function toggleTheme() {
+      state.theme = nextTheme(state.theme);
+      storeTheme(storage, state.theme);
+      renderTheme();
+    }
 
     function renderKpis(kpis) {
       setKpi(els.kpiOnTime, formatRate(kpis.onTimeRate));
@@ -345,6 +401,11 @@
       });
     });
 
+    els.themeToggle.addEventListener('click', toggleTheme);
+
+    // Before any API call, so the theme is right even when the API is down.
+    renderTheme();
+
     var ready = api.health().then(function (health) {
       state.today = health.today;
       var range = applyPreset(DEFAULT_PRESET_DAYS, state.today);
@@ -359,6 +420,7 @@
       state: state,
       load: load,
       selectPreset: selectPreset,
+      toggleTheme: toggleTheme,
       api: api
     };
   }
@@ -372,7 +434,9 @@
     formatMoney: formatMoney,
     barWidths: barWidths,
     applyPreset: applyPreset,
-    daysUntil: daysUntil
+    daysUntil: daysUntil,
+    resolveTheme: resolveTheme,
+    nextTheme: nextTheme
   };
 
   if (typeof module !== 'undefined') {
